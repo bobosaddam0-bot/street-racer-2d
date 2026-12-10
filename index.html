@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#101827">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Street Racer 2D</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101827;color:#fff;font-family:system-ui,Arial,sans-serif;touch-action:none}
+#app{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;gap:8px}
+header{width:min(100%,520px);display:flex;justify-content:space-between;align-items:center;font-weight:800;letter-spacing:.5px}
+.badge{background:#1e293b;border:1px solid #334155;padding:7px 11px;border-radius:12px;font-size:14px}
+#gameWrap{position:relative;width:min(94vw,420px);height:min(70vh,720px);min-height:390px;border:3px solid #334155;border-radius:18px;overflow:hidden;box-shadow:0 15px 45px #0008;background:#17212e}
+canvas{width:100%;height:100%;display:block}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:25px;background:#07111ddd}
+#overlay h1{font-size:clamp(28px,8vw,42px);margin:0 0 8px;color:#facc15}
+#overlay p{line-height:1.5;color:#dbeafe;max-width:290px}
+button{border:0;border-radius:14px;background:#facc15;color:#111827;font-weight:900;font-size:17px;padding:13px 24px;box-shadow:0 4px 0 #ca8a04}
+button:active{transform:translateY(2px);box-shadow:0 2px 0 #ca8a04}
+.controls{width:min(94vw,420px);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.control{width:88px;height:58px;font-size:25px;background:#263449;color:#fff;box-shadow:0 4px 0 #111827;border:1px solid #475569}
+#hint{font-size:12px;color:#94a3b8;text-align:center}
+@media (max-height:650px){#gameWrap{height:62vh;min-height:330px}.control{height:48px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header><div>🏁 STREET RACER 2D</div><div class="badge">🪙 <span id="coins">0</span> &nbsp; SCORE <span id="score">0</span></div></header>
+<div id="gameWrap">
+<canvas id="game" width="420" height="700" aria-label="2D car racing game"></canvas>
+<div id="overlay">
+<h1>STREET RACER</h1>
+<p>Dodge traffic, collect coins and beat your high score. Use the arrow buttons to steer.</p>
+<button id="start">START RACE</button>
+</div>
+</div>
+<div class="controls">
+<button class="control" id="left" aria-label="Steer left">◀</button>
+<button class="control" id="right" aria-label="Steer right">▶</button>
+</div>
+<div id="hint">Tip: Hold ◀ or ▶ to change lanes. Avoid other cars!</div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'),startBtn=document.getElementById('start');
+const scoreEl=document.getElementById('score'),coinsEl=document.getElementById('coins');
+const W=420,H=700,lanes=[105,210,315];
+let running=false,score=0,coins=0,speed=4,frame=0,roadOffset=0,traffic=[],pickups=[],player={lane:1,x:210,y:570};
+let held={left:false,right:false},last=0,raf=0;
+function rounded(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function drawCar(x,y,color,playerCar=false){
+  ctx.save();ctx.translate(x,y);
+  // wheels
+  rounded(-27,-34,9,24,4,'#090d13');rounded(18,-34,9,24,4,'#090d13');
+  rounded(-27,13,9,24,4,'#090d13');rounded(18,13,9,24,4,'#090d13');
+  rounded(-22,-42,44,86,10,color);
+  rounded(-16,-25,32,27,6,playerCar?'#a5f3fc':'#cbd5e1');
+  rounded(-15,9,30,18,4,'#17212e');
+  ctx.fillStyle='#fef3c7';ctx.fillRect(-17,-39,8,5);ctx.fillRect(9,-39,8,5);
+  ctx.fillStyle='#ef4444';ctx.fillRect(-17,38,8,4);ctx.fillRect(9,38,8,4);
+  if(playerCar){ctx.fillStyle='#0f172a';ctx.fillRect(-3,-37,6,74)}
+  ctx.restore();
+}
+function drawCoin(x,y){ctx.fillStyle='#facc15';ctx.beginPath();ctx.arc(x,y,13,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff1a6';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#92400e';ctx.font='bold 15px sans-serif';ctx.textAlign='center';ctx.fillText('$',x,y+5)}
+function road(){
+ ctx.fillStyle='#276749';ctx.fillRect(0,0,W,H);
+ // roadside markers
+ for(let y=-40+(roadOffset%80);y<H;y+=80){ctx.fillStyle='#e2e8f0';ctx.fillRect(36,y,8,38);ctx.fillRect(W-44,y,8,38)}
+ ctx.fillStyle='#343b46';ctx.fillRect(55,0,310,H);
+ ctx.fillStyle='#f8fafc';ctx.fillRect(55,0,5,H);ctx.fillRect(360,0,5,H);
+ ctx.strokeStyle='#f8fafc';ctx.lineWidth=5;ctx.setLineDash([38,32]);
+ for(let x of [157,263]){ctx.beginPath();ctx.moveTo(x,-80+(roadOffset%70));ctx.lineTo(x,H);ctx.stroke()}
+ ctx.setLineDash([]);
+}
+function reset(){score=0;coins=0;speed=4;frame=0;roadOffset=0;traffic=[];pickups=[];player.lane=1;player.x=lanes[1];scoreEl.textContent=0;coinsEl.textContent=0}
+function spawn(){
+ if(frame%70===0){let lane=Math.floor(Math.random()*3);traffic.push({lane,y:-60,color:['#ef4444','#38bdf8','#a78bfa','#f97316'][Math.floor(Math.random()*4)],speed:speed*(.75+Math.random()*.25)})}
+ if(frame%95===30){let lane=Math.floor(Math.random()*3);pickups.push({lane,y:-25})}
+}
+function endGame(){running=false;cancelAnimationFrame(raf);overlay.style.display='flex';overlay.innerHTML=`<h1>RACE OVER!</h1><p>Your score: <b>${score}</b><br>Coins collected: <b>${coins}</b></p><button id="again">RACE AGAIN</button>`;document.getElementById('again').onclick=begin}
+function update(){
+ frame++;score+=1;speed=Math.min(9,4+score/900);roadOffset+=speed;
+ if(held.left)player.lane=Math.max(0,player.lane-.10);
+ if(held.right)player.lane=Math.min(2,player.lane+.10);
+ player.x+=(lanes[Math.round(player.lane)]-player.x)*.28;
+ spawn();
+ traffic.forEach(t=>t.y+=t.speed+speed*.35);
+ pickups.forEach(p=>p.y+=speed);
+ traffic=traffic.filter(t=>t.y<H+70);pickups=pickups.filter(p=>p.y<H+30);
+ for(const t of traffic){if(Math.abs(t.y-player.y)<66&&Math.abs(lanes[t.lane]-player.x)<43){endGame();return}}
+ pickups=pickups.filter(p=>{if(Math.abs(p.y-player.y)<35&&Math.abs(lanes[p.lane]-player.x)<38){coins++;coinsEl.textContent=coins;score+=50;return false}return true});
+ scoreEl.textContent=score;
+}
+function render(){
+ road();pickups.forEach(p=>drawCoin(lanes[p.lane],p.y));traffic.forEach(t=>drawCar(lanes[t.lane],t.y,t.color));drawCar(player.x,player.y,'#facc15',true);
+ ctx.fillStyle='#fff';ctx.font='bold 15px sans-serif';ctx.textAlign='left';ctx.fillText('LEVEL 1',16,28);
+}
+function loop(t){if(!running)return;update();render();raf=requestAnimationFrame(loop)}
+function begin(){reset();overlay.style.display='none';running=true;last=0;raf=requestAnimationFrame(loop)}
+startBtn.onclick=begin;
+function bind(id,key){const el=document.getElementById(id);el.addEventListener('pointerdown',e=>{e.preventDefault();held[key]=true;el.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev,e=>{held[key]=false}))}
+bind('left','left');bind('right','right');
+document.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')held.left=true;if(e.key==='ArrowRight'||e.key==='d')held.right=true});
+document.addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='a')held.left=false;if(e.key==='ArrowRight'||e.key==='d')held.right=false});
+render();
+if('serviceWorker' in navigator) window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js'));
+})();
+</script>
+</body>
+</html>
